@@ -1,0 +1,865 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { PayPalScriptProvider, PayPalButtons } from '@paypal/react-paypal-js';
+import { useCart } from '../../context/CartContext';
+import { useDocumentTitle, useTakeMeToTheTop } from '../../hooks/hooks';
+import { motion } from 'framer-motion';
+import { toast } from 'react-toastify';
+import {
+    Dialog, DialogTitle, DialogContent, DialogActions,
+    CardMedia,
+    Container,
+    Box,
+    Typography,
+    TextField,
+    Button,
+    Grid,
+    Paper,
+    Divider,
+    Alert,
+    Stack,
+    Card,
+    CardContent,
+    IconButton,
+} from '@mui/material';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import PlaceIcon from '@mui/icons-material/Place';
+import StarIcon from '@mui/icons-material/Star';
+import CloseIcon from '@mui/icons-material/Close';
+import HotelSelector from './HotelSelector';
+import hotels from '../../utils/hotelData';
+
+const Checkout = () => {
+    useDocumentTitle('Checkout');
+    useTakeMeToTheTop();
+
+    const navigate = useNavigate();
+    const { cart, getCartTotal, clearCart } = useCart();
+
+    const [customerInfo, setCustomerInfo] = useState({
+        name: '',
+        email: '',
+        phone: '',
+        hotel: ''
+    });
+
+    const [fieldErrors, setFieldErrors] = useState({
+        name: '',
+        email: '',
+        phone: '',
+        hotel: ''
+    });
+
+    const [formIsValid, setFormIsValid] = useState(false);
+
+    const [orderComplete, setOrderComplete] = useState(false);
+    const [orderDetails, setOrderDetails] = useState(null);
+    const [orderTotal, setOrderTotal] = useState(0);
+    const [selectedHotel, setSelectedHotel] = useState(null);
+    const [selectedHotelPreview, setSelectedHotelPreview] = useState(null);
+
+    const TAX_RATE = parseFloat(import.meta.env.VITE_TAX_RATE || 0.16);
+    const subtotal = getCartTotal();
+    const tax = subtotal * TAX_RATE;
+    const total = subtotal + tax;
+
+    const formatCurrency = (amount) => {
+        return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: 'MXN',
+        }).format(amount);
+    };
+
+    // Función de validación memoizada
+    const validateForm = useCallback(() => {
+        const errors = {
+            name: '',
+            email: '',
+            phone: ''
+        };
+
+        let isValid = true;
+
+        // Validar nombre
+        if (!customerInfo.name || customerInfo.name.trim().length === 0) {
+            errors.name = 'Name is required';
+            isValid = false;
+        } else if (customerInfo.name.trim().length < 2) {
+            errors.name = 'Name must be at least 2 characters';
+            isValid = false;
+        } else if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑ\s-]+$/.test(customerInfo.name.trim())) {
+            errors.name = 'Name contains invalid characters';
+            isValid = false;
+        }
+
+        // Validar email
+        if (!customerInfo.email || customerInfo.email.trim().length === 0) {
+            errors.email = 'Email is required';
+            isValid = false;
+        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerInfo.email.trim())) {
+            errors.email = 'Please enter a valid email address';
+            isValid = false;
+        }
+
+        // Validar teléfono
+        if (!customerInfo.phone || customerInfo.phone.trim().length === 0) {
+            errors.phone = 'Phone number is required';
+            isValid = false;
+        } else {
+            const cleanPhone = customerInfo.phone.replace(/[\s\-()]/g, '');
+
+            if (!/^\+?[0-9]+$/.test(cleanPhone)) {
+                errors.phone = 'Phone number must contain only digits and optional +';
+                isValid = false;
+            } else {
+                const digitsOnly = cleanPhone.replace('+', '');
+                if (digitsOnly.length < 8) {
+                    errors.phone = 'Phone number is too short';
+                    isValid = false;
+                } else if (digitsOnly.length > 15) {
+                    errors.phone = 'Phone number is too long';
+                    isValid = false;
+                }
+            }
+        }
+
+        // Validar hotel (add before return statement)
+        if (!selectedHotel || selectedHotel.trim().length === 0) {
+            errors.hotel = 'Please select your wedding venue';
+            isValid = false;
+        }
+
+        return { errors, isValid };
+    }, [customerInfo.name, customerInfo.email, customerInfo.phone, selectedHotel]);
+
+    // Efecto para validar el formulario cuando cambian los datos
+    useEffect(() => {
+        const validation = validateForm();
+        setFieldErrors(validation.errors);
+        setFormIsValid(validation.isValid);
+    }, [validateForm]);
+
+    const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setCustomerInfo((prev) => ({
+            ...prev,
+            [name]: value,
+        }));
+    };
+
+    // Validar al perder el foco
+    const handleBlur = (e) => {
+        const { name } = e.target;
+        const validation = validateForm();
+        setFieldErrors(prev => ({
+            ...prev,
+            [name]: validation.errors[name]
+        }));
+    };
+
+    const handleHotelSelect = (hotelId) => {
+        setSelectedHotel(hotelId);
+        // Clear hotel error when selected
+        setFieldErrors(prev => ({
+            ...prev,
+            hotel: ''
+        }));
+    };
+
+    const getSelectedHotelName = () => {
+        const hotel = hotels.find(h => h.id === selectedHotel);
+        return hotel ? hotel.name : '';
+    };
+
+    // PayPal configuration
+    const initialOptions = {
+        clientId: import.meta.env.VITE_PAYPAL_CLIENT_ID || 'test',
+        currency: import.meta.env.VITE_CURRENCY || 'MXN',
+        intent: 'capture',
+    };
+
+    const createOrder = (data, actions) => {
+        const validation = validateForm();
+
+        if (!validation.isValid) {
+            // Mostrar todos los errores
+            setFieldErrors(validation.errors);
+            toast.error('Please complete all customer information correctly.');
+            return Promise.reject();
+        }
+
+        const currency = import.meta.env.VITE_CURRENCY || 'MXN';
+
+        return actions.order.create({
+            purchase_units: [
+                {
+                    amount: {
+                        value: total.toFixed(2),
+                        breakdown: {
+                            item_total: {
+                                currency_code: currency,
+                                value: subtotal.toFixed(2),
+                            },
+                            tax_total: {
+                                currency_code: currency,
+                                value: tax.toFixed(2),
+                            },
+                        },
+                    },
+                    description: `CaribPhoto Order - ${cart.length} package(s)`,
+                },
+            ],
+        });
+    };
+
+    // Send order confirmation email
+    const sendOrderEmail = async (orderId, items) => {
+        try {
+            const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+            const emailData = {
+                customerInfo: {
+                    name: customerInfo.name,
+                    email: customerInfo.email,
+                    phone: customerInfo.phone,
+                    hotel: getSelectedHotelName(),
+                },
+                orderDetails: {
+                    orderId: orderId,
+                    items: items.map(item => ({
+                        title: item.title,
+                        quantity: item.quantity || 1,
+                        price: item.numericPrice,
+                    })),
+                    subtotal: subtotal,
+                    tax: tax,
+                    total: total,
+                },
+            };
+
+            const response = await fetch(`${API_URL}/api/send-order-email`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(emailData),
+            });
+
+            const result = await response.json();
+
+            if (result.success) {
+                console.log('✅ Order confirmation emails sent successfully');
+            } else {
+                console.error('❌ Failed to send emails:', result.message);
+                toast.warning('Order confirmed, but email notification failed. We will contact you soon.');
+            }
+        } catch (error) {
+            console.error('❌ Error sending email:', error);
+            toast.warning('Order confirmed, but email notification failed. We will contact you soon.');
+        }
+    };
+
+    const onApprove = (data, actions) => {
+        return actions.order.capture().then((details) => {
+            setOrderDetails(details);
+            setOrderTotal(total);
+            setOrderComplete(true);
+
+            // Send order confirmation email
+            sendOrderEmail(details.id, cart);
+
+            clearCart();
+            toast.success('Payment successful! Thank you for your order.');
+        });
+    };
+
+    const onError = (err) => {
+        console.error('PayPal Error:', err);
+        toast.error('Payment failed. Please try again.');
+    };
+
+    if (cart.length === 0 && !orderComplete) {
+        navigate('/cart');
+        return null;
+    }
+
+    if (orderComplete) {
+        return (
+            <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', py: 8 }}>
+                <Container maxWidth="md">
+                    <Card
+                        component={motion.div}
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        sx={{ p: 4, textAlign: 'center' }}
+                    >
+                        <CheckCircleIcon sx={{ fontSize: 80, color: 'success.main', mb: 2 }} />
+                        <Typography variant="h3" component="h1" gutterBottom fontWeight="bold" color="success.main">
+                            Order Confirmed!
+                        </Typography>
+                        <Typography variant="h6" gutterBottom sx={{ mb: 4 }}>
+                            Thank you for your purchase, {customerInfo.name}!
+                        </Typography>
+                        <Paper sx={{ p: 3, mb: 4, textAlign: 'left', bgcolor: 'background.default' }}>
+                            <Typography variant="h6" gutterBottom fontWeight="bold">
+                                Order Details
+                            </Typography>
+                            <Stack spacing={1}>
+                                <Typography>
+                                    <strong>Order ID:</strong> {orderDetails?.id}
+                                </Typography>
+                                <Typography>
+                                    <strong>Email:</strong> {customerInfo.email}
+                                </Typography>
+                                <Typography>
+                                    <strong>Phone:</strong> {customerInfo.phone}
+                                </Typography>
+                                <Typography>
+                                    <strong>Wedding Venue:</strong> {getSelectedHotelName()}
+                                </Typography>
+                                <Typography>
+                                    <strong>Total Paid:</strong>{' '}
+                                    <Box component="span" sx={{ color: 'primary.main', fontWeight: 'bold' }}>
+                                        {formatCurrency(orderTotal)}
+                                    </Box>
+                                </Typography>
+                            </Stack>
+                        </Paper>
+                        <Typography color="text.secondary" paragraph sx={{ mb: 2 }}>
+                            ✓ Confirmation email sent to: <strong>{customerInfo.email}</strong>
+                        </Typography>
+                        <Alert
+                            severity="info"
+                            sx={{
+                                bgcolor: 'rgba(33, 150, 243, 0.1)',
+                                '& .MuiAlert-icon': { color: 'info.main' },
+                                mb: 2
+                            }}
+                        >
+                            <Typography variant="body2">
+                                <strong>Important:</strong> Check both your inbox and spam folder for our email.
+                            </Typography>
+                        </Alert>
+                        <Button
+                            variant="contained"
+                            size="large"
+                            onClick={() => navigate('/services')}
+                            sx={{
+                                background: 'linear-gradient(to right, #ec4899, #db2777)',
+                                '&:hover': {
+                                    background: 'linear-gradient(to right, #db2777, #be185d)',
+                                }
+                            }}
+                        >
+                            Continue Shopping
+                        </Button>
+                    </Card>
+                </Container>
+            </Box>
+        );
+    }
+
+    {/* Hotel Selection with confirmation modal */ }
+    if (!selectedHotel) {
+        return (
+            <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', py: 8 }}>
+
+                <Box sx={{ position: 'relative' }}>
+                    {fieldErrors.hotel && (
+                        <Alert
+                            severity="error"
+                            sx={{
+                                position: 'absolute',
+                                top: { xs: -50, md: -50, lg: 10 },
+                                right: { xs: 20, md: 20, lg: 20 },
+
+                            }}
+                        >
+                            {fieldErrors.hotel}
+                        </Alert>
+                    )}
+
+                    <Container maxWidth="lg">
+                        <Typography
+                            variant="h3"
+                            component="h1"
+                            align="center"
+                            gutterBottom
+                            fontWeight="bold"
+                            sx={{ mb: 2 }}
+                        >
+                            Select Your Wedding Venue
+                        </Typography>
+                        <Typography
+                            variant="h6"
+                            align="center"
+                            color="text.secondary"
+                            sx={{ mb: 6 }}
+                        >
+                            Choose the perfect location for your special day
+                        </Typography>
+                        <Grid container spacing={{ xs: 3, md: 4 }} justifyContent="center">
+                            {hotels.map((hotel) => (
+                                <Grid
+                                    item
+                                    xs={12}
+                                    sm={6}
+                                    md={4}
+                                    lg={3}
+                                    key={hotel.id}
+                                    sx={{ display: 'flex' }}  // contenedor flex de item
+                                >
+                                    <Card
+                                        component={motion.div}
+                                        whileHover={{
+                                            scale: 1.05,
+                                            boxShadow: "0px 10px 30px rgba(236, 72, 153, 0.3)",
+                                        }}
+                                        transition={{ type: "spring", stiffness: 100 }}
+                                        sx={{
+                                            height: '100%',                 // importante: tarjeta toma todo el alto del Grid item
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            borderRadius: 3,
+                                            overflow: 'hidden',
+                                            maxWidth: 250,
+                                            cursor: 'pointer',
+                                        }}
+                                        onClick={() => setSelectedHotelPreview(hotel)}
+                                    >
+                                        <CardMedia
+                                            component="img"
+                                            sx={{
+                                                objectFit: 'cover',
+                                                width: '100%',
+                                                height: 180,
+                                                flexShrink: 0,
+                                            }}
+                                            image={hotel.image || '/hotel-placeholder.jpg'}
+                                            alt={hotel.name}
+                                        />
+                                        <CardContent sx={{
+                                            flexGrow: 1,
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            p: 2.5
+                                        }}>
+                                            <Typography variant="h6" component="h3" gutterBottom fontWeight="bold" sx={{ mb: 1 }}>
+                                                {hotel.name}
+                                            </Typography>
+                                            <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                                                <PlaceIcon sx={{ fontSize: 16, mr: 0.5, color: 'text.secondary' }} />
+                                                <Typography
+                                                    variant="body2"
+                                                    color="text.secondary"
+                                                    sx={{
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        display: '-webkit-box',
+                                                        WebkitLineClamp: 2,
+                                                        WebkitBoxOrient: 'vertical',
+                                                    }}
+                                                >
+                                                    {hotel.location}
+                                                </Typography>
+                                            </Box>
+                                            {hotel.rating && (
+                                                <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+                                                    <StarIcon sx={{ color: '#ffc107', fontSize: 18, mr: 0.5 }} />
+                                                    <Typography variant="body2" fontWeight="600">
+                                                        {hotel.rating} / 5.0
+                                                    </Typography>
+                                                </Box>
+                                            )}
+                                            {/* Si agregas descripción, asegurate de truncarla o limitar líneas */}
+                                            <Box sx={{ mt: 'auto' }}>
+                                                <Button
+                                                    variant="contained"
+                                                    fullWidth
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setSelectedHotelPreview(hotel);
+                                                    }}
+                                                    sx={{
+                                                        background: 'linear-gradient(to right, #ec4899, #db2777)',
+                                                        '&:hover': {
+                                                            background: 'linear-gradient(to right, #db2777, #be185d)',
+                                                        },
+                                                    }}
+                                                >
+                                                    Select Venue
+                                                </Button>
+                                            </Box>
+                                        </CardContent>
+                                    </Card>
+                                </Grid>
+                            ))}
+                        </Grid>
+
+                        {/* Confirmation Dialog */}
+                        <Dialog
+                            open={!!selectedHotelPreview}
+                            onClose={() => setSelectedHotelPreview(null)}
+                            maxWidth="md"
+                            fullWidth
+                            PaperProps={{
+                                sx: {
+                                    borderRadius: 3,
+                                }
+                            }}
+                        >
+                            <DialogTitle sx={{ fontWeight: 'bold', fontSize: '1.5rem', pb: 1 }}>
+                                Confirm Your Selection
+                            </DialogTitle>
+                            <DialogContent>
+                                {selectedHotelPreview && (
+                                    <>
+                                        {/*  <CardMedia
+                                        component="img"
+                                        height="50%"
+                                        width="50%"
+                                        image={selectedHotelPreview.image}
+                                        alt={selectedHotelPreview.name}
+                                        sx={{ borderRadius: 2, mb: 3, objectFit: 'contain' }}
+                                    />*/}
+                                        <Typography variant="h5" gutterBottom sx={{ fontWeight: 'bold', mb: 2 }}>
+                                            {selectedHotelPreview.name}
+                                        </Typography>
+                                        <Box sx={{ mb: 3 }}>
+                                            <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
+                                                <PlaceIcon sx={{ mr: 1, color: 'primary.main', mt: 0.5 }} />
+                                                <Box>
+                                                    <Typography variant="body2" color="text.secondary" fontWeight="600">
+                                                        Location
+                                                    </Typography>
+                                                    <Typography variant="body1">
+                                                        {selectedHotelPreview.location}
+                                                    </Typography>
+                                                </Box>
+                                            </Box>
+                                            {selectedHotelPreview.rating && (
+                                                <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+                                                    <StarIcon sx={{ color: '#ffc107', fontSize: 20, mr: 1 }} />
+                                                    <Typography variant="body1">
+                                                        Rating: <strong>{selectedHotelPreview.rating}</strong> / 5.0
+                                                    </Typography>
+                                                </Box>
+                                            )}
+                                            <Typography variant="body1" paragraph sx={{ mt: 2 }}>
+                                                {selectedHotelPreview.description}
+                                            </Typography>
+                                            {selectedHotelPreview.features && selectedHotelPreview.features.length > 0 && (
+                                                <Box sx={{ mt: 2 }}>
+                                                    <Typography variant="body2" color="text.secondary" fontWeight="600" sx={{ mb: 1 }}>
+                                                        Features & Amenities
+                                                    </Typography>
+                                                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                                                        {selectedHotelPreview.features.map((feature, index) => (
+                                                            <Box
+                                                                key={index}
+                                                                sx={{
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    bgcolor: 'action.hover',
+                                                                    px: 1.5,
+                                                                    py: 0.5,
+                                                                    borderRadius: 1,
+                                                                }}
+                                                            >
+                                                                <CheckCircleIcon sx={{ fontSize: 14, mr: 0.5, color: 'primary.main' }} />
+                                                                <Typography variant="body2">{feature}</Typography>
+                                                            </Box>
+                                                        ))}
+                                                    </Box>
+                                                </Box>
+                                            )}
+                                            {selectedHotelPreview.capacity && (
+                                                <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+                                                    <strong>Capacity:</strong> {selectedHotelPreview.capacity}
+                                                </Typography>
+                                            )}
+                                            {selectedHotelPreview.url && (
+                                                <Button
+                                                    variant="outlined"
+                                                    href={selectedHotelPreview.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    sx={{ mt: 2 }}
+                                                    fullWidth
+                                                >
+                                                    View on Google Maps
+                                                </Button>
+                                            )}
+                                        </Box>
+                                    </>
+                                )}
+                            </DialogContent>
+                            <DialogActions sx={{ px: 3, pb: 3 }}>
+                                <Button
+                                    onClick={() => setSelectedHotelPreview(null)}
+                                    sx={{ textTransform: 'none' }}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    variant="contained"
+                                    onClick={() => {
+                                        handleHotelSelect(selectedHotelPreview.id);
+                                        setSelectedHotelPreview(null);
+                                    }}
+                                    sx={{
+                                        textTransform: 'none',
+                                        background: 'linear-gradient(to right, #ec4899, #db2777)',
+                                        '&:hover': {
+                                            background: 'linear-gradient(to right, #db2777, #be185d)',
+                                        },
+                                    }}
+                                >
+                                    Confirm Selection
+                                </Button>
+                            </DialogActions>
+                        </Dialog>
+
+                    </Container>
+                </Box>
+
+            </Box>
+        );
+    }
+
+
+    return (
+        <Box sx={{
+            minHeight: '100vh',
+            bgcolor: 'background.default',
+            display: 'flex',
+            alignItems: 'center',
+            py: { xs: 4, md: 8 }
+        }}>
+            <Container maxWidth="lg">
+                <Typography
+                    variant="h3"
+                    component="h1"
+                    align="center"
+                    gutterBottom
+                    fontWeight="bold"
+                    sx={{ mb: 6 }}
+                >
+                    Checkout
+                </Typography>
+
+                <Grid
+                    container
+                    spacing={4}
+                    justifyContent="center"
+                    alignItems="stretch"
+                >
+                    {/* Customer Information */}
+                    <Grid item xs={12} md={6}>
+                        <Paper sx={{
+                            p: 3,
+                            height: '100%',
+                            display: 'flex',
+                            flexDirection: 'column'
+                        }}>
+                            <Typography variant="h5" component="h2" gutterBottom fontWeight="bold">
+                                Customer Information
+                            </Typography>
+                            <Stack spacing={3} sx={{ mt: 3, flex: 1 }}>
+                                <TextField
+                                    fullWidth
+                                    label="Full Name"
+                                    name="name"
+                                    value={customerInfo.name}
+                                    onChange={handleInputChange}
+                                    onBlur={handleBlur}
+                                    required
+                                    variant="outlined"
+                                    error={!!fieldErrors.name}
+                                    helperText={fieldErrors.name}
+                                />
+                                <TextField
+                                    fullWidth
+                                    label="Email"
+                                    name="email"
+                                    type="email"
+                                    value={customerInfo.email}
+                                    onChange={handleInputChange}
+                                    onBlur={handleBlur}
+                                    required
+                                    variant="outlined"
+                                    error={!!fieldErrors.email}
+                                    helperText={fieldErrors.email}
+                                />
+                                <TextField
+                                    fullWidth
+                                    label="Phone Number"
+                                    name="phone"
+                                    type="tel"
+                                    value={customerInfo.phone}
+                                    onChange={handleInputChange}
+                                    onBlur={handleBlur}
+                                    required
+                                    variant="outlined"
+                                    error={!!fieldErrors.phone}
+                                    helperText={fieldErrors.phone}
+                                />
+
+                                <TextField
+                                    fullWidth
+                                    label="Hotel"
+                                    name="hotel"
+                                    type="text"
+                                    value={getSelectedHotelName()}
+                                    onChange={handleInputChange}
+                                    onBlur={handleBlur}
+                                    required
+                                    variant="outlined"
+                                    error={!!fieldErrors.hotel}
+                                    helperText={fieldErrors.hotel}
+                                    InputProps={{
+                                        endAdornment: selectedHotel && (
+                                            <IconButton
+                                                onClick={() => setSelectedHotel(null)}
+                                                edge="end"
+                                            >
+                                                <CloseIcon />
+                                            </IconButton>
+                                        )
+                                    }}
+                                />
+
+                            </Stack>
+                        </Paper>
+                    </Grid>
+
+
+                    {/* Order Summary & Payment */}
+                    <Grid item xs={12} md={6}>
+                        <Stack spacing={3} height="100%">
+                            {/* Order Summary */}
+                            <Paper sx={{ p: 3, flex: 1 }}>
+                                <Typography variant="h5" component="h2" gutterBottom fontWeight="bold">
+                                    Order Summary
+                                </Typography>
+                                <Stack spacing={1} sx={{ my: 2 }}>
+                                    {cart.map((item) => (
+                                        <Box
+                                            key={item.id}
+                                            sx={{
+                                                display: 'flex',
+                                                justifyContent: 'space-between',
+                                                py: 1,
+                                                borderBottom: 1,
+                                                borderColor: 'divider'
+                                            }}
+                                        >
+                                            <Typography variant="body2">
+                                                {item.title} x {item.quantity}
+                                            </Typography>
+                                            <Typography variant="body2" fontWeight="600">
+                                                {formatCurrency(item.numericPrice * item.quantity)}
+                                            </Typography>
+                                        </Box>
+                                    ))}
+                                </Stack>
+                                <Divider sx={{ my: 2 }} />
+                                <Stack spacing={1}>
+                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <Typography>Subtotal:</Typography>
+                                        <Typography fontWeight="600">{formatCurrency(subtotal)}</Typography>
+                                    </Box>
+                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <Typography>VAT ({(TAX_RATE * 100).toFixed(0)}%):</Typography>
+                                        <Typography fontWeight="600">{formatCurrency(tax)}</Typography>
+                                    </Box>
+                                    <Divider />
+                                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <Typography variant="h6" fontWeight="bold">Total:</Typography>
+                                        <Typography variant="h6" color="primary" fontWeight="bold">
+                                            {formatCurrency(total)}
+                                        </Typography>
+                                    </Box>
+                                </Stack>
+                            </Paper>
+
+                            {/* Payment */}
+                            <Paper sx={{
+                                p: 3,
+                                minHeight: 280,
+                                width: '100%',
+                            }}>
+                                <Typography variant="h5" component="h2" gutterBottom fontWeight="bold">
+                                    Payment
+                                </Typography>
+
+                                <Stack spacing={2}>
+                                    <Box sx={{
+                                        height: 60,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        mb: 2
+                                    }}>
+                                        {!formIsValid ? (
+                                            <Alert
+                                                severity="warning"
+                                                sx={{
+                                                    width: '100%',
+                                                    bgcolor: 'rgba(255, 152, 0, 0.1)',
+                                                    border: '1px solid',
+                                                    borderColor: 'warning.main',
+                                                    '& .MuiAlert-icon': {
+                                                        color: 'warning.main',
+                                                    },
+                                                    '& .MuiAlert-message': {
+                                                        color: 'text.primary',
+                                                        fontWeight: 500,
+                                                    }
+                                                }}
+                                            >
+                                                Please complete all customer information before proceeding with payment.
+                                            </Alert>
+                                        ) : (
+                                            <Alert
+                                                severity="success"
+                                                sx={{
+                                                    width: '100%',
+                                                    bgcolor: 'rgba(46, 125, 50, 0.1)',
+                                                    border: '1px solid',
+                                                    borderColor: 'success.main',
+                                                    '& .MuiAlert-icon': {
+                                                        color: 'success.main',
+                                                    },
+                                                    '& .MuiAlert-message': {
+                                                        color: 'text.primary',
+                                                        fontWeight: 500,
+                                                    }
+                                                }}
+                                            >
+                                                ✓ All information complete! You can safely proceed with payment.
+                                            </Alert>
+                                        )}
+                                    </Box>
+
+                                    <Box sx={{ flex: 1 }}>
+                                        <PayPalScriptProvider options={initialOptions}>
+                                            <PayPalButtons
+                                                style={{ layout: 'vertical' }}
+                                                createOrder={createOrder}
+                                                onApprove={onApprove}
+                                                onError={onError}
+                                                disabled={!formIsValid}
+                                            />
+                                        </PayPalScriptProvider>
+                                    </Box>
+                                </Stack>
+                            </Paper>
+                        </Stack>
+                    </Grid>
+                </Grid>
+            </Container>
+        </Box>
+    );
+};
+
+export default Checkout;

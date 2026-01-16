@@ -1,32 +1,40 @@
-import Header from "./components/Header";
-import Home from "./components/Home";
-import Services from "./components/Services";
-import Pricing from "./components/Pricing";
-import Sample from "./components/Sample";
-import About from "./components/About";
-import Error from "./components/Error";
-import Footer from "./components/Footer";
+import Header from "./components/layout/Header";
+import Footer from "./components/layout/Footer";
+import ScrollToTop from "./components/layout/ScrollToTop";
+import Home from "./pages/Home";
+import Services from "./pages/Services";
+import Pricing from "./pages/Pricing";
+import Video from "./pages/Video";
+import About from "./pages/About";
+import Terms from "./pages/Terms";
+import Error from "./components/common/Error";
+import Cart from "./components/cart/Cart";
+import Checkout from "./components/cart/Checkout";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import { useEffect, useState } from "react";
-import Review from "./components/Review";
-import ScrollToTop from "./components/ScrollToTop";
+import { CartProvider } from "./context/CartContext";
+import { ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
 
+import { ThemeProvider, CssBaseline } from "@mui/material";
+import getTheme from "./theme/theme";
 
 function App() {
-
   const [theme, setTheme] = useState(
     localStorage.getItem("theme") ? localStorage.getItem("theme") : "system"
   );
 
-  const element = document.documentElement
+  const element = document.documentElement;
   const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
-
   function onWindowMatch() {
-    if(localStorage.theme === "dark" || (!("theme" in localStorage ) && darkQuery.matches)){
+    if (
+      localStorage.theme === "dark" ||
+      (!("theme" in localStorage) && darkQuery.matches)
+    ) {
       element.classList.add("dark");
     } else {
-      element.classList.remove("dark")
+      element.classList.remove("dark");
     }
   }
 
@@ -39,52 +47,56 @@ function App() {
         localStorage.setItem("theme", "dark");
         break;
 
-        case "light":
-          element.classList.remove("dark");
-          localStorage.setItem("theme", "light");
-          break;
-    
+      case "light":
+        element.classList.remove("dark");
+        localStorage.setItem("theme", "light");
+        break;
+
       default:
-         localStorage.removeItem("theme");
-        
+        localStorage.removeItem("theme");
         break;
     }
-  }, [theme, element])
+  }, [theme, element]);
 
   darkQuery.addEventListener("change", (e) => {
-    if(!("theme" in localStorage)){
-      if(e.matches){
+    if (!("theme" in localStorage)) {
+      if (e.matches) {
         element.classList.add("dark");
       } else {
-        element.classList.remove("dark")
+        element.classList.remove("dark");
       }
     }
-  })
+  });
 
-
-
+  // Calculate effective theme for MUI
+  const systemTheme = darkQuery.matches ? "dark" : "light";
+  const effectiveTheme = theme === "system" ? systemTheme : theme;
+  const muiTheme = getTheme(effectiveTheme);
 
   return (
-    <>
-   
-      <Router>
-        <Header theme={theme} setTheme={setTheme} />
-      
+    <ThemeProvider theme={muiTheme}>
+      <CssBaseline />
+      <CartProvider>
+        <Router>
+          <Header theme={theme} setTheme={setTheme} />
 
-        <Routes>
-          <Route path="/" exact element={<Home />} />
-          <Route path="/services"  element={<Services />} />
-          <Route path="/pricing" element={<Pricing />} />
-          <Route path="/sample" element={<Sample />} />
-          <Route path="/about" element={<About />} />
-          <Route path="/review" element={<Review />} />
-          <Route path="*" element={<Error />} />
-        </Routes>
-        <Footer />
-        <ScrollToTop/>
-      </Router>
-    
-    </>
+          <Routes>
+            <Route path="/" exact element={<Home />} />
+            <Route path="/services" element={<Services />} />
+            <Route path="/pricing" element={<Pricing />} />
+            <Route path="/video" element={<Video />} />
+            <Route path="/about" element={<About />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/cart" element={<Cart />} />
+            <Route path="/checkout" element={<Checkout />} />
+            <Route path="*" element={<Error />} />
+          </Routes>
+          <Footer />
+          <ScrollToTop />
+        </Router>
+        <ToastContainer />
+      </CartProvider>
+    </ThemeProvider>
   );
 }
 
